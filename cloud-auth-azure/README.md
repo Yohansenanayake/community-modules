@@ -1,0 +1,129 @@
+# Cloud Auth Plugin for Azure
+
+[![Codecov](https://codecov.io/gh/openchoreo/community-modules/branch/main/graph/badge.svg?flag=cloud-auth-azure)](https://app.codecov.io/gh/openchoreo/community-modules?flags%5B0%5D=cloud-auth-azure)
+
+`cloud-auth-azure` is a sidecar that exchanges a pod's Azure Workload Identity for
+short-lived Entra ID tokens and writes them into files, each in a format set by a
+template. The app reads the files. First use: the observer, the RCA and FinOps
+agents, and Backstage log in to Azure Database for PostgreSQL without passwords,
+through a `pgpass` file.
+
+> **Status: proof of concept.** It needs OpenChoreo charts with the `extraFiles`,
+> `initContainers`, `extraVolumes`, `extraVolumeMounts`, `podLabels` and
+> `podAnnotations` settings on each component, which aren't released yet.
+
+## How it works
+
+- **One instance per pod**, a native sidecar (`initContainers` with
+  `restartPolicy: Always`, Kubernetes 1.29+). Its startup probe passes once every
+  output is written, so the app starts after them.
+- **Each output** gets its own token from Entra ID for its scope, renders its
+  template and replaces its file atomically: memory `emptyDir`, mode `0600`, owned
+  by the app's UID.
+- **Refresh** happens at expiry minus max(5 min, 20% of the lifetime), with a new
+  token each time. A failed refresh keeps the last good file and retries with
+  backoff; open connections are unaffected.
+- **One identity per workload:** the pod's ServiceAccount maps to one managed
+  identity, which the plugin and the app share.
+
+## Install
+
+Each component has a values overlay in [`overlays/`](overlays):
+
+| Component | Chart | Overlay | Reads the file through |
+|---|---|---|---|
+| Observer | `openchoreo-observability-plane` | `observer.yaml` | `passfile=/var/run/cloud-auth/db.pgpass` in each DSN |
+| RCA agent | `openchoreo-observability-plane` | `rca-agent.yaml` | `PGPASSFILE` |
+| FinOps agent | `openchoreo-observability-plane` | `finops-agent.yaml` | `PGPASSFILE` |
+| Backstage | `openchoreo-control-plane` | `backstage.yaml` | `PGPASSFILE` |
+
+1. Create a user-assigned managed identity per component, with a federated
+   credential for the component's ServiceAccount, and map it to a Postgres role.
+2. Add the overlay and the identity's client ID:
+
+   ```bash
+   helm upgrade openchoreo-observability-plane <chart> --reuse-values \
+     -f overlays/observer.yaml \
+     --set-string 'observer.serviceAccount.annotations.azure\.workload\.identity/client-id=<client-id>'
+   ```
+
+3. Remove the password from the component's DSN or Secret, and leave
+   `PGPASSWORD` unset: a configured password beats the file.
+
+Helm replaces lists rather than merging them, so an overlay's `initContainers`,
+`extraVolumes`, `extraVolumeMounts` and `extraEnvs` replace yours. Merge them by
+hand if you set them already.
+
+`azure.workload.identity/skip-containers` is opt-in. Add it only for an app that
+doesn't use its identity itself (Backstage, or an observer without
+`oauthClientAssertionFile`): the agents use theirs for Azure OpenAI.
+
+## Configuration
+
+Environment variables:
+
+| Variable | Required | What it does |
+|---|---|---|
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_AUTHORITY_HOST` | Set by the workload identity webhook | The pod's identity |
+| `CLOUDAUTH_CONFIG_FILE` | Yes | The config file's path |
+| `CLOUDAUTH_VAR_<NAME>` | As templates need | A value, read as `{{.Vars.NAME}}`; plain or from a `secretKeyRef` |
+| `CLOUDAUTH_HEALTH_ADDR` | No, default `:8686` | The probes' and metrics' address |
+
+The config file, delivered through the chart's `extraFiles`:
+
+```yaml
+version: 1
+outputs:
+  - path: /var/run/cloud-auth/db.pgpass                       # required, absolute, unique
+    scope: https://ossrdbms-aad.database.windows.net/.default # one resource's /.default scope
+    template: "*:*:*:*:{{.Token | pgpass}}"                   # optional; unset writes the raw token
+```
+
+Templates are Go `text/template` with `missingkey=error`. Data: `.Token`,
+`.Expiry` (RFC 3339) and `.Vars.NAME`. Functions: `pgpass` (escapes `\` and `:`),
+`json`, `b64enc`, `urlquery` and `default` (`{{.Vars.PORT | default "5432"}}`).
+No function reads env vars or files.
+
+| App (driver) | `template` |
+|---|---|
+| Observer (pgx), Backstage (node-postgres) | `*:*:*:*:{{.Token \| pgpass}}` |
+| RCA and FinOps agents (asyncpg) | `*:*:*:*:{{.Token}}` |
+
+asyncpg keeps the `\` of an escape ([MagicStack/asyncpg#1249](https://github.com/MagicStack/asyncpg/issues/1249));
+Entra tokens contain neither `:` nor `\`, so the agents' template needs none.
+
+At startup the plugin checks the config and exits with one error listing every
+problem: a relative or repeated path, a kind other than `scope`, a scope without
+`/.default`, a template that doesn't parse or doesn't use `.Token`, a
+`{{.Vars.NAME}}` without its `CLOUDAUTH_VAR_NAME`, and missing `AZURE_*` variables.
+A value no template uses logs a warning.
+
+## Runtime
+
+- `/startupz`: 200 once every output is written. Use it as the startupProbe.
+- `/healthz`: 200 while the process runs, even when refreshes fail. Use it as the
+  livenessProbe. There's no readinessProbe: a failed refresh usually hits every
+  replica at once.
+- `/metrics`, labelled by `output` (the file's path):
+  `cloudauth_token_expiration_timestamp_seconds`,
+  `cloudauth_last_success_timestamp_seconds`, `cloudauth_refresh_total`,
+  `cloudauth_refresh_failures_total{stage="token"|"write"}`, and
+  `cloudauth_info{cloud, version}`.
+- Logs are JSON on stdout, and never hold a token or a rendered file. Values are
+  logged by name only.
+
+## Troubleshooting
+
+| Log | Cause |
+|---|---|
+| `AZURE_CLIENT_ID ... not set` | The pod lacks the `azure.workload.identity/use: "true"` label, or `skip-containers` names `cloud-auth` |
+| `AADSTS70021` | No federated credential matches the ServiceAccount; new ones take a minute or two to apply |
+| `AADSTS700016` | The client ID doesn't exist in the tenant |
+| The app logs `password authentication failed` | The Postgres role isn't mapped to this identity, or a configured password is used instead of the file |
+
+## Development
+
+```bash
+make unit-test
+make docker-build IMAGE=<registry>/cloud-auth-azure:dev
+```

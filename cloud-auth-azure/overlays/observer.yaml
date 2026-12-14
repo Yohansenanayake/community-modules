@@ -1,0 +1,46 @@
+# Copyright 2026 The OpenChoreo Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# cloud-auth-azure for the observer (openchoreo-observability-plane chart).
+# Also set observer.serviceAccount.annotations azure.workload.identity/client-id, and in
+# observer.secretName's ALERT_STORE_DSN drop the password and add passfile=/var/run/cloud-auth/db.pgpass.
+# The DORA store inherits that DSN; a DELIVERY_INSIGHTS_STORE_DSN of its own names the same file.
+observer:
+  podLabels:
+    azure.workload.identity/use: "true"
+  # podAnnotations: { azure.workload.identity/skip-containers: observer }   # opt-in: only if the observer doesn't use its identity
+  extraFiles:
+    cloud-auth.yaml:
+      version: 1
+      outputs:
+        - path: /var/run/cloud-auth/db.pgpass
+          scope: https://ossrdbms-aad.database.windows.net/.default
+          template: "*:*:*:*:{{.Token | pgpass}}"   # pgx: passfile in each DSN
+  initContainers:
+    - name: cloud-auth
+      image: ghcr.io/openchoreo/cloud-auth-azure:0.1.0
+      restartPolicy: Always                 # native sidecar: starts first, the app waits for /startupz
+      env:                                  # AZURE_* and the token file come from the workload identity webhook
+        - { name: CLOUDAUTH_CONFIG_FILE, value: /etc/cloud-auth/cloud-auth.yaml }
+      ports:
+        - { name: cloud-auth, containerPort: 8686 }
+      startupProbe: { httpGet: { path: /startupz, port: 8686 }, periodSeconds: 2, failureThreshold: 30 }
+      livenessProbe: { httpGet: { path: /healthz, port: 8686 }, periodSeconds: 20 }
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { cpu: 100m, memory: 64Mi }
+      securityContext:
+        runAsUser: 65532                     # the app's UID, so the app can read the 0600 files
+        runAsGroup: 65532
+        runAsNonRoot: true
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+        seccompProfile: { type: RuntimeDefault }
+      volumeMounts:
+        - { name: cloud-auth, mountPath: /var/run/cloud-auth }
+        - { name: extra-files, mountPath: /etc/cloud-auth, readOnly: true }   # the chart's extraFiles volume
+  extraVolumes:
+    - { name: cloud-auth, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+  extraVolumeMounts:
+    - { name: cloud-auth, mountPath: /var/run/cloud-auth, readOnly: true }
