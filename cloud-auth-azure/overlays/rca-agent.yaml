@@ -28,6 +28,7 @@ rca:
         - { name: cloud-auth, containerPort: 8686 }
       startupProbe: { httpGet: { path: /startupz, port: 8686 }, periodSeconds: 2, failureThreshold: 30 }
       livenessProbe: { httpGet: { path: /healthz, port: 8686 }, periodSeconds: 20 }
+      terminationMessagePolicy: FallbackToLogsOnError   # kubectl describe shows the last log lines, such as the AADSTS error
       resources:
         requests: { cpu: 10m, memory: 16Mi }
         limits: { cpu: 100m, memory: 64Mi }

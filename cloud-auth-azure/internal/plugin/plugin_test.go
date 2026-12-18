@@ -235,6 +235,25 @@ func TestStartupzWaitsForEveryOutput(t *testing.T) {
 	}
 }
 
+func TestRunFailsWhenStoppedBeforeWriting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db.pgpass")
+	r := &Runner{
+		Config:  &Config{Outputs: []Output{{Path: path, Kind: "scope", Value: "s/.default"}}},
+		Source:  &fakeSource{fail: true},
+		Log:     slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Version: "test",
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // as when the kubelet stops the sidecar after failed startup probes
+	if err := r.Run(ctx, ln); err == nil || !strings.Contains(err.Error(), "stopped before writing "+path) {
+		t.Fatalf("Run: %v, want an error naming %s", err, path)
+	}
+}
+
 func get(r *Runner, path string) (int, string) {
 	rec := httptest.NewRecorder()
 	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))

@@ -41,6 +41,8 @@ type outputState struct {
 }
 
 // Run serves on ln and refreshes every output until ctx ends. Files stay on exit.
+// It returns an error if ctx ends before every output was written, so the exit
+// code shows a sidecar the startupProbe stopped.
 func (r *Runner) Run(ctx context.Context, ln net.Listener) error {
 	r.state = map[string]*outputState{}
 	for _, o := range r.Config.Outputs {
@@ -78,6 +80,9 @@ func (r *Runner) Run(ctx context.Context, ln net.Listener) error {
 	wg.Wait()
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
+	}
+	if p := r.pending(); err == nil && len(p) > 0 {
+		err = fmt.Errorf("stopped before writing %s", strings.Join(p, ", "))
 	}
 	return err
 }
@@ -146,22 +151,27 @@ func (r *Runner) update(path string, f func(*outputState)) {
 	f(r.state[path])
 }
 
+// pending lists the outputs not written yet, sorted.
+func (r *Runner) pending() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var p []string
+	for path, s := range r.state {
+		if !s.written {
+			p = append(p, path)
+		}
+	}
+	sort.Strings(p)
+	return p
+}
+
 // Handler serves /startupz, /healthz and /metrics.
 func (r *Runner) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("/startupz", func(w http.ResponseWriter, _ *http.Request) {
-		r.mu.Lock()
-		var pending []string
-		for p, s := range r.state {
-			if !s.written {
-				pending = append(pending, p)
-			}
-		}
-		r.mu.Unlock()
-		if len(pending) > 0 {
-			sort.Strings(pending)
-			http.Error(w, "not written yet: "+strings.Join(pending, ", "), http.StatusServiceUnavailable)
+		if p := r.pending(); len(p) > 0 {
+			http.Error(w, "not written yet: "+strings.Join(p, ", "), http.StatusServiceUnavailable)
 			return
 		}
 		fmt.Fprintln(w, "ok")
