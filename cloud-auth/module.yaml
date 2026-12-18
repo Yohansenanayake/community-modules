@@ -1,0 +1,7 @@
+# Copyright 2026 The OpenChoreo Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Module manifest used by the CI workflows. The plugin images are added once
+# they have a Dockerfile; until then the manifest registers the module with
+# PR CI, which runs the Makefile's unit-test target.
+images: []
