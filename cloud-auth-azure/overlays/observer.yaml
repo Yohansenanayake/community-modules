@@ -11,8 +11,7 @@ observer:
   # podAnnotations: { azure.workload.identity/skip-containers: observer }   # opt-in: only if the observer doesn't use its identity
   extraFiles:
     cloud-auth.yaml:
-      version: 1
-      outputs:
+      tokenFiles:
         - path: /var/run/cloud-auth/db.pgpass
           scope: https://ossrdbms-aad.database.windows.net/.default
           template: "*:*:*:*:{{.Token | pgpass}}"   # pgx: passfile in each DSN

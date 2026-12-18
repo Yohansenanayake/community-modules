@@ -16,14 +16,14 @@ through a `pgpass` file.
 
 - **One instance per pod**, a native sidecar (`initContainers` with
   `restartPolicy: Always`, Kubernetes 1.29+). Its startup probe passes once every
-  output is written, so the app starts after them.
-- **Each output** gets its own token from Entra ID for its scope, renders its
-  template and replaces its file atomically: memory `emptyDir`, mode `0600`, owned
+  token file is written, so the app starts after them.
+- **Each token file** gets its own token from Entra ID for its scope, renders its
+  template and is replaced atomically: memory `emptyDir`, mode `0600`, owned
   by the app's UID.
 - **Refresh** happens at expiry minus max(5 min, 20% of the lifetime), with a new
   token each time. A failed refresh keeps the last good file and retries; open
   connections are unaffected. The wait doubles from 1 s up to 30 s while the
-  token is valid or the output has none yet, and up to 5 min once the token has
+  token is valid or there's none yet, and up to 5 min once the token has
   expired. Each wait varies by ±20%, so pods that failed together don't retry in
   step.
 - **One identity per workload:** the pod's ServiceAccount maps to one managed
@@ -75,8 +75,7 @@ Environment variables:
 The config file, delivered through the chart's `extraFiles`:
 
 ```yaml
-version: 1
-outputs:
+tokenFiles:
   - path: /var/run/cloud-auth/db.pgpass                       # required, absolute, unique
     scope: https://ossrdbms-aad.database.windows.net/.default # one resource's /.default scope
     template: "*:*:*:*:{{.Token | pgpass}}"                   # optional; unset writes the raw token
@@ -96,21 +95,22 @@ asyncpg keeps the `\` of an escape ([MagicStack/asyncpg#1249](https://github.com
 Entra tokens contain neither `:` nor `\`, so the agents' template needs none.
 
 At startup the plugin checks the config and exits with one error listing every
-problem: a relative or repeated path, a kind other than `scope`, a scope without
+problem: an unknown key (a typo, a token kind other than `scope`, or `version` or
+`outputs` from an older file), a relative or repeated path, a scope without
 `/.default`, a template that doesn't parse or doesn't use `.Token`, a
 `{{.Vars.NAME}}` without its `CLOUDAUTH_VAR_NAME`, and missing `AZURE_*` variables.
 A value no template uses logs a warning.
 
 ## Runtime
 
-- `/startupz`: 200 once every output is written. Use it as the startupProbe.
+- `/startupz`: 200 once every token file is written. Use it as the startupProbe.
   Stopped before then, the plugin exits 1; stopped after, it exits 0. The
   overlays set `terminationMessagePolicy: FallbackToLogsOnError`, so
   `kubectl describe pod` shows its last log lines, such as the AADSTS error.
 - `/healthz`: 200 while the process runs, even when refreshes fail. Use it as the
   livenessProbe. There's no readinessProbe: a failed refresh usually hits every
   replica at once.
-- `/metrics`, labelled by `output` (the file's path):
+- `/metrics`, labelled by `file` (the token file's path):
   `cloudauth_token_expiration_timestamp_seconds`,
   `cloudauth_last_success_timestamp_seconds`, `cloudauth_refresh_total`,
   `cloudauth_refresh_failures_total{stage="token"|"write"}`,
@@ -133,12 +133,12 @@ groups:
         for: 10m
         labels: { severity: warning }
         annotations:
-          summary: "{{ $labels.pod }} can't refresh {{ $labels.output }}; the current token works until it expires"
+          summary: "{{ $labels.pod }} can't refresh {{ $labels.file }}; the current token works until it expires"
       - alert: CloudAuthTokenExpired
         expr: time() > cloudauth_token_expiration_timestamp_seconds
         labels: { severity: critical }
         annotations:
-          summary: "{{ $labels.pod }}'s token for {{ $labels.output }} has expired; new logins fail"
+          summary: "{{ $labels.pod }}'s token for {{ $labels.file }} has expired; new logins fail"
       - alert: CloudAuthSidecarRestarting
         expr: increase(kube_pod_init_container_status_restarts_total{container="cloud-auth"}[15m]) > 2
         labels: { severity: warning }
@@ -149,7 +149,7 @@ groups:
 - **Refresh failing** waits 10 minutes, well inside the margin, so one transient
   error clears at the next success and doesn't fire.
 - **Token expired:** Alertmanager can inhibit the warning while this one fires
-  for the same pod and output.
+  for the same pod and file.
 - **Sidecar restarting** covers a pod that never got a token: its timestamp
   gauges don't exist yet, and its other series reset at every restart. It needs
   `kube_pod_init_container_status_restarts_total` in kube-state-metrics'

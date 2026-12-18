@@ -29,6 +29,8 @@ type fakeSource struct {
 
 func (f *fakeSource) Cloud() string { return "fake" }
 
+func (f *fakeSource) Kinds() []string { return []string{"scope", "rds"} }
+
 func (f *fakeSource) Check(kind string, v any) error {
 	if s, ok := v.(string); kind != "scope" || !ok || !strings.HasSuffix(s, "/.default") {
 		return fmt.Errorf("bad kind %s: %v", kind, v)
@@ -48,8 +50,7 @@ func (f *fakeSource) Fetch(context.Context, string, any) (Token, error) {
 
 func TestLoadObserverExample(t *testing.T) {
 	cfg, err := Load([]byte(`
-version: 1
-outputs:
+tokenFiles:
   - path: /var/run/cloud-auth/db.pgpass
     scope: https://ossrdbms-aad.database.windows.net/.default
     template: "*:*:*:*:{{.Token | pgpass}}"
@@ -63,8 +64,8 @@ outputs:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Outputs) != 3 || cfg.Outputs[2].Template != nil {
-		t.Fatalf("outputs: %+v", cfg.Outputs)
+	if len(cfg.Files) != 3 || cfg.Files[2].Template != nil {
+		t.Fatalf("files: %+v", cfg.Files)
 	}
 	if strings.Join(cfg.Unused, ",") != "TYPO" {
 		t.Errorf("unused: %v", cfg.Unused)
@@ -73,8 +74,7 @@ outputs:
 
 func TestLoadListsEveryProblem(t *testing.T) {
 	_, err := Load([]byte(`
-version: 2
-outputs:
+tokenFiles:
   - path: relative/db.pgpass
     scope: https://ossrdbms-aad.database.windows.net/.default
   - path: /run/a//db.pgpass
@@ -91,19 +91,22 @@ outputs:
   - path: /run/d
     scope: https://x/.default
     template: "*:*:*:*:fixed"
+  - path: /run/e
+    scope: https://x/.default
+    templte: "{{.Token}}"
 `), map[string]string{}, &fakeSource{})
 	if err == nil {
 		t.Fatal("want an error")
 	}
 	for _, want := range []string{
-		"version: got 2",
-		`outputs[0].path: "relative/db.pgpass" isn't absolute`,
-		"outputs[1].scope: bad kind",
-		`outputs[2].path: "/run/a/db.pgpass" is also outputs[1].path`,
-		"outputs[2]: needs exactly one token kind, got [rds scope]",
+		`tokenFiles[0].path: "relative/db.pgpass" isn't absolute`,
+		"tokenFiles[1].scope: bad kind",
+		`tokenFiles[2].path: "/run/a/db.pgpass" is also tokenFiles[1].path`,
+		"tokenFiles[2]: needs exactly one token kind, got [rds scope]",
 		"names .Vars.MISSING, but CLOUDAUTH_VAR_MISSING isn't set",
-		"outputs[4].template:",
-		"outputs[5].template: doesn't use .Token",
+		"tokenFiles[4].template:",
+		"tokenFiles[5].template: doesn't use .Token",
+		`tokenFiles[6]: unknown field "templte" (token kinds: scope, rds)`,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q:\n%v", want, err)
@@ -112,8 +115,13 @@ outputs:
 }
 
 func TestLoadRejectsUnknownTopLevelKey(t *testing.T) {
-	if _, err := Load([]byte("version: 1\noutput: []\n"), nil, &fakeSource{}); err == nil {
-		t.Fatal("want an error for 'output'")
+	for _, data := range []string{
+		"version: 1\ntokenFiles: [{path: /a, scope: s/.default}]\n",
+		"outputs: [{path: /a, scope: s/.default}]\n",
+	} {
+		if _, err := Load([]byte(data), nil, &fakeSource{}); err == nil {
+			t.Errorf("want an error for %q", data)
+		}
 	}
 }
 
@@ -199,7 +207,7 @@ func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	src := &fakeSource{lifetime: 300 * time.Millisecond} // refresh every 150 ms
 	tm, _ := Parse(path, "*:*:*:*:{{.Token | pgpass}}")
 	r := &Runner{
-		Config:  &Config{Outputs: []Output{{Path: path, Kind: "scope", Value: "s/.default", Template: tm}}},
+		Config:  &Config{Files: []TokenFile{{Path: path, Kind: "scope", Value: "s/.default", Template: tm}}},
 		Source:  src,
 		Log:     slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		Version: "test",
@@ -216,7 +224,7 @@ func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	if code, body := get(r, "/startupz"); code != 200 {
 		t.Errorf("/startupz: %d %s", code, body)
 	}
-	consecutive := `cloudauth_refresh_consecutive_failures{output="` + path + `"} `
+	consecutive := `cloudauth_refresh_consecutive_failures{file="` + path + `"} `
 	if _, m := get(r, "/metrics"); !strings.Contains(m, consecutive+"0\n") {
 		t.Errorf("metrics lack %q0:\n%s", consecutive, m)
 	}
@@ -226,7 +234,7 @@ func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	src.mu.Unlock()
 	waitFor(t, func() bool {
 		_, m := get(r, "/metrics")
-		failures := `cloudauth_refresh_failures_total{output="` + path + `",stage="token"} `
+		failures := `cloudauth_refresh_failures_total{file="` + path + `",stage="token"} `
 		return strings.Contains(m, failures) && !strings.Contains(m, failures+"0\n") &&
 			strings.Contains(m, consecutive+"1\n")
 	})
@@ -235,9 +243,9 @@ func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	}
 	_, m := get(r, "/metrics")
 	for _, want := range []string{
-		`cloudauth_token_expiration_timestamp_seconds{output="` + path + `"}`,
-		`cloudauth_last_success_timestamp_seconds{output="` + path + `"}`,
-		`cloudauth_refresh_failures_total{output="` + path + `",stage="write"} 0`,
+		`cloudauth_token_expiration_timestamp_seconds{file="` + path + `"}`,
+		`cloudauth_last_success_timestamp_seconds{file="` + path + `"}`,
+		`cloudauth_refresh_failures_total{file="` + path + `",stage="write"} 0`,
 		`cloudauth_info{cloud="fake",version="test"} 1`,
 	} {
 		if !strings.Contains(m, want) {
@@ -262,8 +270,8 @@ func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	}
 }
 
-func TestStartupzWaitsForEveryOutput(t *testing.T) {
-	r := &Runner{state: map[string]*outputState{"/a": {written: true}, "/b": {}}}
+func TestStartupzWaitsForEveryFile(t *testing.T) {
+	r := &Runner{state: map[string]*fileState{"/a": {written: true}, "/b": {}}}
 	if code, body := get(r, "/startupz"); code != 503 || !strings.Contains(body, "/b") {
 		t.Errorf("/startupz: %d %s", code, body)
 	}
@@ -272,7 +280,7 @@ func TestStartupzWaitsForEveryOutput(t *testing.T) {
 func TestRunFailsWhenStoppedBeforeWriting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db.pgpass")
 	r := &Runner{
-		Config:  &Config{Outputs: []Output{{Path: path, Kind: "scope", Value: "s/.default"}}},
+		Config:  &Config{Files: []TokenFile{{Path: path, Kind: "scope", Value: "s/.default"}}},
 		Source:  &fakeSource{fail: true},
 		Log:     slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		Version: "test",

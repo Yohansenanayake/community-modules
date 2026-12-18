@@ -13,8 +13,7 @@ finOpsAgent:
     - { name: PGPASSFILE, value: /var/run/cloud-auth/pgpass }
   extraFiles:
     cloud-auth.yaml:
-      version: 1
-      outputs:
+      tokenFiles:
         - path: /var/run/cloud-auth/pgpass
           scope: https://ossrdbms-aad.database.windows.net/.default
           template: "*:*:*:*:{{.Token}}"   # asyncpg would keep a \ escape, so none

@@ -23,7 +23,7 @@ const (
 	maxExpiredBackoff = 5 * time.Minute  // once it has expired
 )
 
-// Runner keeps every output's file fresh and serves the probes and metrics.
+// Runner keeps every token file fresh and serves the probes and metrics.
 type Runner struct {
 	Config  *Config
 	Source  Source
@@ -31,10 +31,10 @@ type Runner struct {
 	Version string
 
 	mu    sync.Mutex
-	state map[string]*outputState
+	state map[string]*fileState
 }
 
-type outputState struct {
+type fileState struct {
 	written     bool
 	expiry      time.Time
 	lastSuccess time.Time
@@ -43,14 +43,14 @@ type outputState struct {
 	consecutive int               // failed attempts since the last success
 }
 
-// Run serves on ln and refreshes every output until ctx ends. Files stay on exit.
-// It returns an error if ctx ends before every output was written, so the exit
+// Run serves on ln and refreshes every token file until ctx ends. Files stay on exit.
+// It returns an error if ctx ends before every token file was written, so the exit
 // code shows a sidecar the startupProbe stopped.
 func (r *Runner) Run(ctx context.Context, ln net.Listener) error {
-	r.state = map[string]*outputState{}
-	for _, o := range r.Config.Outputs {
-		r.state[o.Path] = &outputState{failures: map[string]uint64{"token": 0, "write": 0}}
-		r.Log.Info("output", "output", o.Path, "kind", o.Kind, "value", o.Value, "template", o.Template != nil)
+	r.state = map[string]*fileState{}
+	for _, o := range r.Config.Files {
+		r.state[o.Path] = &fileState{failures: map[string]uint64{"token": 0, "write": 0}}
+		r.Log.Info("token file", "file", o.Path, "kind", o.Kind, "value", o.Value, "template", o.Template != nil)
 	}
 	names := make([]string, 0, len(r.Config.Vars))
 	for n := range r.Config.Vars {
@@ -67,7 +67,7 @@ func (r *Runner) Run(ctx context.Context, ln net.Listener) error {
 	go func() { srvErr <- srv.Serve(ln) }()
 
 	var wg sync.WaitGroup
-	for _, o := range r.Config.Outputs {
+	for _, o := range r.Config.Files {
 		wg.Add(1)
 		go func() { defer wg.Done(); r.loop(ctx, o) }()
 	}
@@ -90,13 +90,13 @@ func (r *Runner) Run(ctx context.Context, ln net.Listener) error {
 	return err
 }
 
-func (r *Runner) loop(ctx context.Context, o Output) {
+func (r *Runner) loop(ctx context.Context, o TokenFile) {
 	retry := 0
 	var backoff time.Duration
 	expiredLogged := false
 	for {
 		start := time.Now()
-		r.update(o.Path, func(s *outputState) { s.refreshes++ })
+		r.update(o.Path, func(s *fileState) { s.refreshes++ })
 
 		stage := "token"
 		tok, err := r.Source.Fetch(ctx, o.Kind, o.Value)
@@ -115,7 +115,7 @@ func (r *Runner) loop(ctx context.Context, o Output) {
 		if err != nil {
 			retry++
 			var expiry time.Time
-			r.update(o.Path, func(s *outputState) { s.failures[stage]++; expiry = s.expiry })
+			r.update(o.Path, func(s *fileState) { s.failures[stage]++; expiry = s.expiry })
 			expired := !expiry.IsZero() && time.Now().After(expiry)
 			backoff = nextBackoff(backoff, expired)
 			wait = jitter(backoff)
@@ -123,20 +123,20 @@ func (r *Runner) loop(ctx context.Context, o Output) {
 			if !expiry.IsZero() {
 				left = time.Until(expiry).Round(time.Second).String()
 			}
-			r.Log.Warn("refresh failed", "output", o.Path, "stage", stage, "error", err.Error(),
+			r.Log.Warn("refresh failed", "file", o.Path, "stage", stage, "error", err.Error(),
 				"retry", retry, "token_time_left", left, "next_retry", wait.String())
 			if expired && !expiredLogged {
 				expiredLogged = true
-				r.Log.Error("token expired without a refresh; new logins fail", "output", o.Path, "expired", expiry)
+				r.Log.Error("token expired without a refresh; new logins fail", "file", o.Path, "expired", expiry)
 			}
 		} else {
 			retry, backoff, expiredLogged = 0, 0, false
-			r.update(o.Path, func(s *outputState) { s.written, s.expiry, s.lastSuccess = true, tok.Expiry, time.Now() })
+			r.update(o.Path, func(s *fileState) { s.written, s.expiry, s.lastSuccess = true, tok.Expiry, time.Now() })
 			wait = refreshDelay(tok.Expiry.Sub(start))
-			r.Log.Info("refreshed", "output", o.Path, "expiry", tok.Expiry.UTC(),
+			r.Log.Info("refreshed", "file", o.Path, "expiry", tok.Expiry.UTC(),
 				"took", time.Since(start).Round(time.Millisecond).String(), "next_refresh", time.Now().Add(wait).UTC())
 		}
-		r.update(o.Path, func(s *outputState) { s.consecutive = retry })
+		r.update(o.Path, func(s *fileState) { s.consecutive = retry })
 
 		select {
 		case <-ctx.Done():
@@ -167,13 +167,13 @@ func jitter(d time.Duration) time.Duration {
 	return d + time.Duration((rand.Float64()*0.4-0.2)*float64(d))
 }
 
-func (r *Runner) update(path string, f func(*outputState)) {
+func (r *Runner) update(path string, f func(*fileState)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	f(r.state[path])
 }
 
-// pending lists the outputs not written yet, sorted.
+// pending lists the token files not written yet, sorted.
 func (r *Runner) pending() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -214,34 +214,34 @@ func (r *Runner) metrics(w http.ResponseWriter, _ *http.Request) {
 	sort.Strings(paths)
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	family := func(name, typ, help string, each func(label, path string, s *outputState)) {
+	family := func(name, typ, help string, each func(label, path string, s *fileState)) {
 		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, typ)
 		for _, p := range paths {
-			each(`output="`+labelEscaper.Replace(p)+`"`, p, r.state[p])
+			each(`file="`+labelEscaper.Replace(p)+`"`, p, r.state[p])
 		}
 	}
-	family("cloudauth_token_expiration_timestamp_seconds", "gauge", "When the output's current token expires.",
-		func(l, _ string, s *outputState) {
+	family("cloudauth_token_expiration_timestamp_seconds", "gauge", "When the file's current token expires.",
+		func(l, _ string, s *fileState) {
 			if !s.expiry.IsZero() {
 				fmt.Fprintf(w, "cloudauth_token_expiration_timestamp_seconds{%s} %d\n", l, s.expiry.Unix())
 			}
 		})
-	family("cloudauth_last_success_timestamp_seconds", "gauge", "When the output's file was last written.",
-		func(l, _ string, s *outputState) {
+	family("cloudauth_last_success_timestamp_seconds", "gauge", "When the file was last written.",
+		func(l, _ string, s *fileState) {
 			if !s.lastSuccess.IsZero() {
 				fmt.Fprintf(w, "cloudauth_last_success_timestamp_seconds{%s} %d\n", l, s.lastSuccess.Unix())
 			}
 		})
 	family("cloudauth_refresh_total", "counter", "Refresh attempts.",
-		func(l, _ string, s *outputState) { fmt.Fprintf(w, "cloudauth_refresh_total{%s} %d\n", l, s.refreshes) })
+		func(l, _ string, s *fileState) { fmt.Fprintf(w, "cloudauth_refresh_total{%s} %d\n", l, s.refreshes) })
 	family("cloudauth_refresh_failures_total", "counter", "Failed refreshes by stage: token or write.",
-		func(l, _ string, s *outputState) {
+		func(l, _ string, s *fileState) {
 			for _, stage := range []string{"token", "write"} {
 				fmt.Fprintf(w, "cloudauth_refresh_failures_total{%s,stage=%q} %d\n", l, stage, s.failures[stage])
 			}
 		})
-	family("cloudauth_refresh_consecutive_failures", "gauge", "Failed refreshes since the output's last success.",
-		func(l, _ string, s *outputState) {
+	family("cloudauth_refresh_consecutive_failures", "gauge", "Failed refreshes since the file's last success.",
+		func(l, _ string, s *fileState) {
 			fmt.Fprintf(w, "cloudauth_refresh_consecutive_failures{%s} %d\n", l, s.consecutive)
 		})
 	fmt.Fprintf(w, "# HELP cloudauth_info The plugin's cloud and version.\n# TYPE cloudauth_info gauge\n")
