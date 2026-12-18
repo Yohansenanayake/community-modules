@@ -169,6 +169,30 @@ func TestRefreshDelay(t *testing.T) {
 	}
 }
 
+func TestBackoff(t *testing.T) {
+	var got []time.Duration
+	var d time.Duration
+	for i := 0; i < 7; i++ {
+		d = nextBackoff(d, false)
+		got = append(got, d)
+	}
+	for i := 0; i < 5; i++ {
+		d = nextBackoff(d, true) // the token has expired
+		got = append(got, d)
+	}
+	want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 60, 120, 240, 300, 300}
+	for i := range want {
+		if got[i] != want[i]*time.Second {
+			t.Fatalf("waits %v, want %v (seconds)", got, want)
+		}
+	}
+	for i := 0; i < 1000; i++ {
+		if j := jitter(100 * time.Second); j < 80*time.Second || j > 120*time.Second {
+			t.Fatalf("jitter(100s) = %v, want within ±20%%", j)
+		}
+	}
+}
+
 func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "db.pgpass")

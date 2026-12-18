@@ -21,8 +21,11 @@ through a `pgpass` file.
   template and replaces its file atomically: memory `emptyDir`, mode `0600`, owned
   by the app's UID.
 - **Refresh** happens at expiry minus max(5 min, 20% of the lifetime), with a new
-  token each time. A failed refresh keeps the last good file and retries with
-  backoff; open connections are unaffected.
+  token each time. A failed refresh keeps the last good file and retries; open
+  connections are unaffected. The wait doubles from 1 s up to 30 s while the
+  token is valid or the output has none yet, and up to 5 min once the token has
+  expired. Each wait varies by ±20%, so pods that failed together don't retry in
+  step.
 - **One identity per workload:** the pod's ServiceAccount maps to one managed
   identity, which the plugin and the app share.
 
