@@ -101,6 +101,9 @@ A value no template uses logs a warning.
 ## Runtime
 
 - `/startupz`: 200 once every output is written. Use it as the startupProbe.
+  Stopped before then, the plugin exits 1; stopped after, it exits 0. The
+  overlays set `terminationMessagePolicy: FallbackToLogsOnError`, so
+  `kubectl describe pod` shows its last log lines, such as the AADSTS error.
 - `/healthz`: 200 while the process runs, even when refreshes fail. Use it as the
   livenessProbe. There's no readinessProbe: a failed refresh usually hits every
   replica at once.
