@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"text/template"
@@ -31,14 +33,16 @@ type Token struct {
 type Source interface {
 	// Cloud names the source, for logs and cloudauth_info.
 	Cloud() string
-	// Check returns a problem with an output's kind and its value, or nil.
+	// Kinds lists the token kinds the image supports, such as scope.
+	Kinds() []string
+	// Check returns a problem with a token file's kind and its value, or nil.
 	Check(kind string, value any) error
 	// Fetch gets a new token for the kind, never a cached one.
 	Fetch(ctx context.Context, kind string, value any) (Token, error)
 }
 
-// Output is one file the plugin keeps up to date.
-type Output struct {
+// TokenFile is one file the plugin keeps up to date.
+type TokenFile struct {
 	Path     string
 	Kind     string
 	Value    any
@@ -47,8 +51,8 @@ type Output struct {
 
 // Config is the parsed and checked config file.
 type Config struct {
-	Outputs []Output
-	Vars    map[string]string
+	Files []TokenFile
+	Vars  map[string]string
 	// Unused lists values no template names, likely typos.
 	Unused []string
 }
@@ -68,10 +72,10 @@ func VarsFromEnv(environ []string) map[string]string {
 }
 
 // Load reads and checks the config file. The error lists every problem found.
+// The file has no version: unknown keys fail, so an older image rejects a newer file.
 func Load(data []byte, vars map[string]string, src Source) (*Config, error) {
 	var raw struct {
-		Version int              `yaml:"version"`
-		Outputs []map[string]any `yaml:"outputs"`
+		TokenFiles []map[string]any `yaml:"tokenFiles"`
 	}
 	dec := yaml.NewDecoder(strings.NewReader(string(data)))
 	dec.KnownFields(true)
@@ -82,19 +86,16 @@ func Load(data []byte, vars map[string]string, src Source) (*Config, error) {
 	var problems []string
 	add := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 
-	if raw.Version != 1 {
-		add("version: got %d, want 1", raw.Version)
-	}
-	if len(raw.Outputs) == 0 {
-		add("outputs: at least one is required")
+	if len(raw.TokenFiles) == 0 {
+		add("tokenFiles: at least one is required")
 	}
 
 	cfg := &Config{Vars: vars}
 	used := map[string]bool{}
 	seen := map[string]int{}
-	for i, o := range raw.Outputs {
-		where := fmt.Sprintf("outputs[%d]", i)
-		out := Output{}
+	for i, o := range raw.TokenFiles {
+		where := fmt.Sprintf("tokenFiles[%d]", i)
+		out := TokenFile{}
 
 		path, _ := o["path"].(string)
 		switch {
@@ -105,18 +106,21 @@ func Load(data []byte, vars map[string]string, src Source) (*Config, error) {
 		default:
 			out.Path = filepath.Clean(path)
 			if j, dup := seen[out.Path]; dup {
-				add("%s.path: %q is also outputs[%d].path", where, path, j)
+				add("%s.path: %q is also tokenFiles[%d].path", where, path, j)
 			}
 			seen[out.Path] = i
 		}
 
 		var kinds []string
-		for k := range o {
-			if k != "path" && k != "template" {
+		for _, k := range slices.Sorted(maps.Keys(o)) {
+			switch {
+			case k == "path" || k == "template":
+			case slices.Contains(src.Kinds(), k):
 				kinds = append(kinds, k)
+			default:
+				add("%s: unknown field %q (token kinds: %s)", where, k, strings.Join(src.Kinds(), ", "))
 			}
 		}
-		sort.Strings(kinds)
 		if len(kinds) != 1 {
 			add("%s: needs exactly one token kind, got %v", where, kinds)
 		} else {
@@ -150,7 +154,7 @@ func Load(data []byte, vars map[string]string, src Source) (*Config, error) {
 				out.Template = tmpl
 			}
 		}
-		cfg.Outputs = append(cfg.Outputs, out)
+		cfg.Files = append(cfg.Files, out)
 	}
 
 	for name := range vars {

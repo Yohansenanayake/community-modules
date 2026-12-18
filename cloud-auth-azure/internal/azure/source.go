@@ -56,6 +56,8 @@ func FromEnv(getenv func(string) string) (*Source, error) {
 
 func (s *Source) Cloud() string { return "azure" }
 
+func (s *Source) Kinds() []string { return []string{"scope"} }
+
 func (s *Source) Check(kind string, value any) error {
 	if kind != "scope" {
 		return errors.New("cloud-auth-azure supports only the scope kind")

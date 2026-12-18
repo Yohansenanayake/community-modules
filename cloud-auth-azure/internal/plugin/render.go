@@ -32,12 +32,12 @@ var funcs = template.FuncMap{
 	},
 }
 
-// Parse parses an output's template.
+// Parse parses a token file's template.
 func Parse(name, text string) (*template.Template, error) {
 	return template.New(name).Option("missingkey=error").Funcs(funcs).Parse(text)
 }
 
-// Render renders an output's file. A nil template gives the raw token.
+// Render renders a token file. A nil template gives the raw token.
 func Render(t *template.Template, tok Token, vars map[string]string) ([]byte, error) {
 	if t == nil {
 		return []byte(tok.Value), nil
