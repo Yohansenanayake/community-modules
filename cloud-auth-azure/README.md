@@ -107,10 +107,47 @@ A value no template uses logs a warning.
 - `/metrics`, labelled by `output` (the file's path):
   `cloudauth_token_expiration_timestamp_seconds`,
   `cloudauth_last_success_timestamp_seconds`, `cloudauth_refresh_total`,
-  `cloudauth_refresh_failures_total{stage="token"|"write"}`, and
-  `cloudauth_info{cloud, version}`.
+  `cloudauth_refresh_failures_total{stage="token"|"write"}`,
+  `cloudauth_refresh_consecutive_failures` (failed refreshes since the last
+  success, 0 after one), and `cloudauth_info{cloud, version}`.
 - Logs are JSON on stdout, and never hold a token or a rendered file. Values are
   logged by name only.
+
+## Alerts
+
+None ship with the module. These example Prometheus rules are sized to Azure's
+24-hour managed identity tokens: a refresh starts 4 h 48 min before expiry.
+
+```yaml
+groups:
+  - name: cloud-auth
+    rules:
+      - alert: CloudAuthRefreshFailing
+        expr: cloudauth_refresh_consecutive_failures > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }} can't refresh {{ $labels.output }}; the current token works until it expires"
+      - alert: CloudAuthTokenExpired
+        expr: time() > cloudauth_token_expiration_timestamp_seconds
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.pod }}'s token for {{ $labels.output }} has expired; new logins fail"
+      - alert: CloudAuthSidecarRestarting
+        expr: increase(kube_pod_init_container_status_restarts_total{container="cloud-auth"}[15m]) > 2
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }}'s cloud-auth sidecar keeps restarting, so its app doesn't start"
+```
+
+- **Refresh failing** waits 10 minutes, well inside the margin, so one transient
+  error clears at the next success and doesn't fire.
+- **Token expired:** Alertmanager can inhibit the warning while this one fires
+  for the same pod and output.
+- **Sidecar restarting** covers a pod that never got a token: its timestamp
+  gauges don't exist yet, and its other series reset at every restart. It needs
+  `kube_pod_init_container_status_restarts_total` in kube-state-metrics'
+  `metricAllowlist`, which the `observability-metrics-prometheus` module sets.
 
 ## Troubleshooting
 

@@ -38,6 +38,7 @@ type outputState struct {
 	lastSuccess time.Time
 	refreshes   uint64
 	failures    map[string]uint64 // by stage: token, write
+	consecutive int               // failed attempts since the last success
 }
 
 // Run serves on ln and refreshes every output until ctx ends. Files stay on exit.
@@ -125,6 +126,7 @@ func (r *Runner) loop(ctx context.Context, o Output) {
 			r.Log.Info("refreshed", "output", o.Path, "expiry", tok.Expiry.UTC(),
 				"took", time.Since(start).Round(time.Millisecond).String(), "next_refresh", time.Now().Add(wait).UTC())
 		}
+		r.update(o.Path, func(s *outputState) { s.consecutive = retry })
 
 		select {
 		case <-ctx.Done():
@@ -207,6 +209,10 @@ func (r *Runner) metrics(w http.ResponseWriter, _ *http.Request) {
 			for _, stage := range []string{"token", "write"} {
 				fmt.Fprintf(w, "cloudauth_refresh_failures_total{%s,stage=%q} %d\n", l, stage, s.failures[stage])
 			}
+		})
+	family("cloudauth_refresh_consecutive_failures", "gauge", "Failed refreshes since the output's last success.",
+		func(l, _ string, s *outputState) {
+			fmt.Fprintf(w, "cloudauth_refresh_consecutive_failures{%s} %d\n", l, s.consecutive)
 		})
 	fmt.Fprintf(w, "# HELP cloudauth_info The plugin's cloud and version.\n# TYPE cloudauth_info gauge\n")
 	fmt.Fprintf(w, "cloudauth_info{cloud=\"%s\",version=\"%s\"} 1\n",

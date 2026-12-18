@@ -192,6 +192,10 @@ func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	if code, body := get(r, "/startupz"); code != 200 {
 		t.Errorf("/startupz: %d %s", code, body)
 	}
+	consecutive := `cloudauth_refresh_consecutive_failures{output="` + path + `"} `
+	if _, m := get(r, "/metrics"); !strings.Contains(m, consecutive+"0\n") {
+		t.Errorf("metrics lack %q0:\n%s", consecutive, m)
+	}
 
 	src.mu.Lock()
 	src.fail = true
@@ -199,7 +203,8 @@ func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	waitFor(t, func() bool {
 		_, m := get(r, "/metrics")
 		failures := `cloudauth_refresh_failures_total{output="` + path + `",stage="token"} `
-		return strings.Contains(m, failures) && !strings.Contains(m, failures+"0\n")
+		return strings.Contains(m, failures) && !strings.Contains(m, failures+"0\n") &&
+			strings.Contains(m, consecutive+"1\n")
 	})
 	if b, _ := os.ReadFile(path); !strings.HasPrefix(string(b), "*:*:*:*:tok") {
 		t.Errorf("last good file gone: %q", b)
@@ -218,6 +223,11 @@ func TestRunRefreshesAndKeepsLastGoodFile(t *testing.T) {
 	if code, _ := get(r, "/healthz"); code != 200 {
 		t.Errorf("/healthz: %d during failures", code)
 	}
+
+	src.mu.Lock()
+	src.fail = false
+	src.mu.Unlock()
+	waitFor(t, func() bool { _, m := get(r, "/metrics"); return strings.Contains(m, consecutive+"0\n") })
 
 	cancel()
 	if err := <-done; err != nil {
