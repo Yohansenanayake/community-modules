@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"sort"
@@ -17,8 +18,9 @@ import (
 )
 
 const (
-	minMargin  = 5 * time.Minute
-	maxBackoff = 30 * time.Second
+	minMargin         = 5 * time.Minute
+	maxBackoff        = 30 * time.Second // while the token is valid, or there's none yet
+	maxExpiredBackoff = 5 * time.Minute  // once it has expired
 )
 
 // Runner keeps every output's file fresh and serves the probes and metrics.
@@ -90,6 +92,7 @@ func (r *Runner) Run(ctx context.Context, ln net.Listener) error {
 
 func (r *Runner) loop(ctx context.Context, o Output) {
 	retry := 0
+	var backoff time.Duration
 	expiredLogged := false
 	for {
 		start := time.Now()
@@ -111,21 +114,23 @@ func (r *Runner) loop(ctx context.Context, o Output) {
 		var wait time.Duration
 		if err != nil {
 			retry++
-			wait = min(time.Second<<min(retry-1, 5), maxBackoff)
 			var expiry time.Time
 			r.update(o.Path, func(s *outputState) { s.failures[stage]++; expiry = s.expiry })
+			expired := !expiry.IsZero() && time.Now().After(expiry)
+			backoff = nextBackoff(backoff, expired)
+			wait = jitter(backoff)
 			left := "unknown"
 			if !expiry.IsZero() {
 				left = time.Until(expiry).Round(time.Second).String()
 			}
 			r.Log.Warn("refresh failed", "output", o.Path, "stage", stage, "error", err.Error(),
 				"retry", retry, "token_time_left", left, "next_retry", wait.String())
-			if !expiry.IsZero() && time.Now().After(expiry) && !expiredLogged {
+			if expired && !expiredLogged {
 				expiredLogged = true
 				r.Log.Error("token expired without a refresh; new logins fail", "output", o.Path, "expired", expiry)
 			}
 		} else {
-			retry, expiredLogged = 0, false
+			retry, backoff, expiredLogged = 0, 0, false
 			r.update(o.Path, func(s *outputState) { s.written, s.expiry, s.lastSuccess = true, tok.Expiry, time.Now() })
 			wait = refreshDelay(tok.Expiry.Sub(start))
 			r.Log.Info("refreshed", "output", o.Path, "expiry", tok.Expiry.UTC(),
@@ -145,6 +150,21 @@ func (r *Runner) loop(ctx context.Context, o Output) {
 // lifetime so a short-lived token doesn't refresh in a tight loop.
 func refreshDelay(lifetime time.Duration) time.Duration {
 	return max(lifetime-max(minMargin, lifetime/5), lifetime/2)
+}
+
+// nextBackoff doubles the last wait from 1 s, up to 30 s, or up to 5 min once
+// the token has expired: retrying faster then only repeats the error.
+func nextBackoff(last time.Duration, expired bool) time.Duration {
+	limit := maxBackoff
+	if expired {
+		limit = maxExpiredBackoff
+	}
+	return min(max(2*last, time.Second), limit)
+}
+
+// jitter spreads d by ±20%, so pods that failed together don't retry in step.
+func jitter(d time.Duration) time.Duration {
+	return d + time.Duration((rand.Float64()*0.4-0.2)*float64(d))
 }
 
 func (r *Runner) update(path string, f func(*outputState)) {
