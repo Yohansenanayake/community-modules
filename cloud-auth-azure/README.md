@@ -118,8 +118,33 @@ A value no template uses logs a warning.
 |---|---|
 | `AZURE_CLIENT_ID ... not set` | The pod lacks the `azure.workload.identity/use: "true"` label, or `skip-containers` names `cloud-auth` |
 | `AADSTS70021` | No federated credential matches the ServiceAccount; new ones take a minute or two to apply |
+| `AADSTS70025` | The identity has no federated credentials at all, for example after the only one was deleted |
 | `AADSTS700016` | The client ID doesn't exist in the tenant |
 | The app logs `password authentication failed` | The Postgres role isn't mapped to this identity, or a configured password is used instead of the file |
+
+## Failure modes
+
+When Entra ID refuses tokens (a deleted or wrong federated credential, an Entra
+outage):
+
+- **Running pods keep working** until their tokens expire, since each keeps its
+  last good file. Managed identity tokens last 24 hours and the refresh starts
+  4 h 48 min before expiry, so that's how long a fix has once refreshes fail. In
+  testing, Azure Database for PostgreSQL still accepted an expired token for
+  about 5 minutes.
+- **A new pod never starts:** its first exchange fails, `/startupz` stays 503
+  and the app container waits. That happens when a node is drained or upgraded,
+  a pod is evicted, a node is lost, or a deployment scales up. A rollout is
+  safe: with `RollingUpdate`, Kubernetes keeps the old pod and the rollout
+  stalls.
+- **Tokens can't be revoked.** To cut a workload off before its token expires,
+  drop its Postgres role or set `NOLOGIN`.
+
+To ride out node upgrades during an outage, run two replicas with a
+PodDisruptionBudget of `maxUnavailable: 1`: the first evicted pod's replacement
+never gets ready, so the second eviction is refused. That costs a replica, and
+node upgrades stall until their drain timeout. Backstage's chart has a
+`podDisruptionBudget` setting; the observer's and the agents' don't yet.
 
 ## Development
 
