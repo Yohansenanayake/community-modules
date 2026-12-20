@@ -1,0 +1,31 @@
+// Copyright 2026 The OpenChoreo Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package core
+
+import (
+	"context"
+	"time"
+)
+
+// Token is what a cloud returns for one tokenFiles entry.
+type Token struct {
+	Value  string
+	Expiry time.Time
+}
+
+// Cloud is what each image adds: its token types and how to get them.
+type Cloud interface {
+	// TokenTypes lists the token types the image accepts, such as "accessToken".
+	TokenTypes() []string
+	// NewTokenSource checks a tokenFiles entry's settings for tokenType and
+	// returns what fetches that entry's token. It makes no call to the cloud.
+	// decode reads the settings block into a struct whose fields all have yaml
+	// tags.
+	NewTokenSource(tokenType string, decode func(v any) error) (TokenSource, error)
+}
+
+// TokenSource fetches one tokenFiles entry's token.
+type TokenSource interface {
+	Fetch(ctx context.Context) (Token, error)
+}
