@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	configFileEnv = "CLOUDAUTH_CONFIG_FILE"
-	varPrefix     = "CLOUDAUTH_VAR_"
+	configFileEnv     = "CLOUDAUTH_CONFIG_FILE"
+	healthAddrEnv     = "CLOUDAUTH_HEALTH_ADDR"
+	defaultHealthAddr = ":8686"
+	varPrefix         = "CLOUDAUTH_VAR_"
 )
 
 // Config is the checked config file and the values its templates read.
@@ -30,6 +32,7 @@ type Config struct {
 	TokenFiles []TokenFile
 	Vars       map[string]string
 	UnusedVars []string // set, but no template reads them
+	HealthAddr string   // where the probes are served
 }
 
 // TokenFile is a checked tokenFiles entry: one file the plugin writes.
@@ -43,12 +46,16 @@ type TokenFile struct {
 // values from environ, then checks them. The error lists every problem.
 func Load(environ []string, cloud Cloud) (*Config, error) {
 	var file string
+	healthAddr := defaultHealthAddr
 	vars := map[string]string{}
 	for _, kv := range environ {
 		k, v, _ := strings.Cut(kv, "=")
-		if k == configFileEnv {
+		switch name, isVar := strings.CutPrefix(k, varPrefix); {
+		case k == configFileEnv:
 			file = v
-		} else if name, ok := strings.CutPrefix(k, varPrefix); ok && name != "" {
+		case k == healthAddrEnv && v != "":
+			healthAddr = v
+		case isVar && name != "":
 			vars[name] = v
 		}
 	}
@@ -63,6 +70,7 @@ func Load(environ []string, cloud Cloud) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config %s:\n%w", file, err)
 	}
+	cfg.HealthAddr = healthAddr
 	return cfg, nil
 }
 

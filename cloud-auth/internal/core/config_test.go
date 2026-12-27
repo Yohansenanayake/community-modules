@@ -103,6 +103,9 @@ tokenFiles:
 	if want := []string{"CLOUDAUTH_VAR_DSN"}; !slices.Equal(cfg.UnusedVars, want) {
 		t.Errorf("unused = %v, want %v", cfg.UnusedVars, want)
 	}
+	if cfg.HealthAddr != ":8686" {
+		t.Errorf("health addr = %q, want the default :8686", cfg.HealthAddr)
+	}
 }
 
 func TestLoadListsEveryProblem(t *testing.T) {
