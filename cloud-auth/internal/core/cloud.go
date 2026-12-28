@@ -31,8 +31,9 @@ type Cloud interface {
 	NewTokenSource(tokenType string, decode func(v any) error) (TokenSource, error)
 }
 
-// TokenSource fetches one tokenFiles entry's token. Its errors are logged, so
-// they must not hold a token.
+// TokenSource fetches one tokenFiles entry's token. It's asked every minute, so
+// it returns the same token until it renews it, well over a minute before
+// expiry. Its errors are logged, so they must not hold a token.
 type TokenSource interface {
 	Fetch(ctx context.Context) (Token, error)
 }
