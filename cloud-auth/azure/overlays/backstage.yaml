@@ -1,0 +1,51 @@
+# Copyright 2026 The OpenChoreo Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Adds cloud-auth-azure to Backstage (openriti-control-plane chart).
+# See "Passwordless OpenRiti components" in ../README.md for the values to set with it.
+
+backstage:
+  podLabels:
+    azure.workload.identity/use: "true"
+  extraEnv:
+    - { name: PGPASSFILE, value: /var/run/cloud-auth/pgpass }
+  extraFiles:
+    cloud-auth-config.yaml:
+      tokenFiles:
+        - path: /var/run/cloud-auth/pgpass
+          accessToken:
+            scope: https://ossrdbms-aad.database.windows.net/.default
+          template: "*:*:*:*:{{.Token | pgpass}}"
+  initContainers:
+    - name: cloud-auth
+      image: cr.openriti.dev/openriti-platform/cloud-auth-azure:0.1.0
+      restartPolicy: Always # a sidecar: the app starts once /startupz passes
+      env:
+        - { name: CLOUDAUTH_CONFIG_FILE, value: /etc/cloud-auth/cloud-auth-config.yaml }
+      ports:
+        - { name: cloud-auth, containerPort: 8686 }
+      startupProbe:
+        httpGet: { path: /startupz, port: cloud-auth }
+        periodSeconds: 2
+        failureThreshold: 30
+      livenessProbe:
+        httpGet: { path: /healthz, port: cloud-auth }
+      # kubectl describe shows the last log lines, such as Entra's error.
+      terminationMessagePolicy: FallbackToLogsOnError
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { cpu: 100m, memory: 64Mi }
+      # No runAsUser: it runs as the pod's user, the only one that can read the files.
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+        seccompProfile: { type: RuntimeDefault }
+      volumeMounts:
+        - { name: cloud-auth, mountPath: /var/run/cloud-auth }
+        - { name: extra-files, mountPath: /etc/cloud-auth, readOnly: true } # extraFiles, from the chart
+  extraVolumes:
+    - { name: cloud-auth, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+  extraVolumeMounts:
+    - { name: cloud-auth, mountPath: /var/run/cloud-auth, readOnly: true }
