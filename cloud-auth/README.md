@@ -8,4 +8,5 @@ Cloud Auth is a sidecar that exchanges a pod's workload identity for short-lived
 
 ```bash
 make unit-test
+make docker-build # cloud-auth-azure:latest-dev
 ```

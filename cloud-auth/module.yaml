@@ -1,7 +1,10 @@
 # Copyright 2026 The OpenChoreo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-# Module manifest used by the CI workflows. The plugin images are added once
-# they have a Dockerfile; until then the manifest registers the module with
-# PR CI, which runs the Makefile's unit-test target.
-images: []
+# Module manifest used by the CI workflow to discover Docker images to build.
+# Each entry defines the image name, build context, and Dockerfile path.
+
+images:
+  - name: cloud-auth-azure
+    context: .
+    dockerfile: Dockerfile.azure
