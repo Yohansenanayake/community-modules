@@ -1,4 +1,4 @@
-// Copyright 2026 The OpenChoreo Authors
+// Copyright 2026 The OpenRiti Authors
 // SPDX-License-Identifier: Apache-2.0
 
 package azure
@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openchoreo/community-modules/cloud-auth/internal/core"
+	"github.com/openriti-platform/ecosystem-modules/cloud-auth/internal/core"
 )
 
 const (

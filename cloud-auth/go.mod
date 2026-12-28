@@ -1,4 +1,4 @@
-module github.com/openchoreo/community-modules/cloud-auth
+module github.com/openriti-platform/ecosystem-modules/cloud-auth
 
 go 1.27.3
 

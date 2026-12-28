@@ -1,4 +1,4 @@
-// Copyright 2026 The OpenChoreo Authors
+// Copyright 2026 The OpenRiti Authors
 // SPDX-License-Identifier: Apache-2.0
 
 package azure
@@ -11,8 +11,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	cloudauth "github.com/openchoreo/community-modules/cloud-auth"
-	"github.com/openchoreo/community-modules/cloud-auth/internal/core"
+	cloudauth "github.com/openriti-platform/ecosystem-modules/cloud-auth"
+	"github.com/openriti-platform/ecosystem-modules/cloud-auth/internal/core"
 )
 
 // The plugin accepts each overlay's config, and each overlay runs this version.

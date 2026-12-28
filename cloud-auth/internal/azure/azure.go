@@ -1,4 +1,4 @@
-// Copyright 2026 The OpenChoreo Authors
+// Copyright 2026 The OpenRiti Authors
 // SPDX-License-Identifier: Apache-2.0
 
 // Package azure gets Microsoft Entra tokens with the pod's workload identity.
@@ -18,7 +18,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
-	"github.com/openchoreo/community-modules/cloud-auth/internal/core"
+	"github.com/openriti-platform/ecosystem-modules/cloud-auth/internal/core"
 )
 
 // Cloud is Azure's core.Cloud.
