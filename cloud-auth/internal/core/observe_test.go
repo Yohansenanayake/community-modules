@@ -104,7 +104,7 @@ func TestRefreshLogs(t *testing.T) {
 		begin := time.Now()
 		src := &scriptedSource{result: func(n int) (Token, error) {
 			if n != 2 {
-				return Token{}, errors.New("cloud says no")
+				return Token{}, &CloudError{Code: "NO1", Message: "cloud says no"}
 			}
 			time.Sleep(1500 * time.Millisecond)
 			return Token{Value: "x", Expiry: begin.Add(time.Hour), RefreshOn: begin.Add(30 * time.Minute)}, nil
@@ -117,7 +117,7 @@ func TestRefreshLogs(t *testing.T) {
 
 		lines := logLines(t, out.String())
 		checkFields(t, lines[0], map[string]any{
-			"level": "WARN", "msg": "refresh failed", "file": tf.Path, "error": "fetching the token: cloud says no",
+			"level": "WARN", "msg": "refresh failed", "file": tf.Path, "error": "fetching the token: cloud says no", "errorCode": "NO1",
 			"failures": 1.0, "tokenTimeLeft": "unknown",
 		})
 		if retryIn, err := time.ParseDuration(fmt.Sprint(lines[0]["retryIn"])); err != nil || retryIn > 2*time.Second {

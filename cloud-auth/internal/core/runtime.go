@@ -164,7 +164,11 @@ func (r *refresher) refreshLoop(ctx context.Context, tf TokenFile, onFirstWrite 
 			if currentToken.Value != "" {
 				timeLeft = time.Until(currentToken.Expiry).Round(time.Second).String()
 			}
-			r.log.Log(ctx, level, msg, "file", tf.Path, "error", err, "failures", failures,
+			log := r.log
+			if cloudErr := (*CloudError)(nil); errors.As(err, &cloudErr) {
+				log = log.With("errorCode", cloudErr.Code)
+			}
+			log.Log(ctx, level, msg, "file", tf.Path, "error", err, "failures", failures,
 				"retryIn", wait.Round(time.Millisecond).String(), "tokenTimeLeft", timeLeft)
 		}
 		select {

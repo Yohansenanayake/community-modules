@@ -19,6 +19,9 @@ type Token struct {
 type Cloud interface {
 	// Name is the cloud's name in the metrics and logs, such as "azure".
 	Name() string
+	// CheckEnv names what's missing from the env vars that give the pod its
+	// identity.
+	CheckEnv() error
 	// TokenTypes lists the token types the image accepts, such as "accessToken".
 	TokenTypes() []string
 	// NewTokenSource checks a tokenFiles entry's settings for tokenType and
@@ -28,7 +31,17 @@ type Cloud interface {
 	NewTokenSource(tokenType string, decode func(v any) error) (TokenSource, error)
 }
 
-// TokenSource fetches one tokenFiles entry's token.
+// TokenSource fetches one tokenFiles entry's token. Its errors are logged, so
+// they must not hold a token.
 type TokenSource interface {
 	Fetch(ctx context.Context) (Token, error)
 }
+
+// CloudError is a Fetch error with the cloud's own code, such as
+// "AADSTS700213", which gets its own log field.
+type CloudError struct {
+	Code    string
+	Message string
+}
+
+func (e *CloudError) Error() string { return e.Message }

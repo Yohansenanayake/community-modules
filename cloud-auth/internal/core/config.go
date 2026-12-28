@@ -45,8 +45,17 @@ type TokenFile struct {
 }
 
 // Load reads the file named by CLOUDAUTH_CONFIG_FILE and the CLOUDAUTH_VAR_*
-// values from environ, then checks them. The error lists every problem.
+// values from environ, then checks them and the cloud's own env vars. The
+// error lists every problem.
 func Load(environ []string, cloud Cloud) (*Config, error) {
+	cfg, err := readConfig(environ, cloud)
+	if err := errors.Join(cloud.CheckEnv(), err); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func readConfig(environ []string, cloud Cloud) (*Config, error) {
 	var file string
 	healthAddr := defaultHealthAddr
 	vars := map[string]string{}

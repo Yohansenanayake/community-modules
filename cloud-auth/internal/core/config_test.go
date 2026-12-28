@@ -21,6 +21,8 @@ type fakeTokenSource struct{}
 
 func (fakeCloud) Name() string { return "fake" }
 
+func (fakeCloud) CheckEnv() error { return nil }
+
 func (fakeCloud) TokenTypes() []string { return []string{"accessToken", "rdsAuthToken"} }
 
 func (fakeCloud) NewTokenSource(tokenType string, decode func(any) error) (TokenSource, error) {
