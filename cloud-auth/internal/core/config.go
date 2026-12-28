@@ -32,14 +32,16 @@ type Config struct {
 	TokenFiles []TokenFile
 	Vars       map[string]string
 	UnusedVars []string // set, but no template reads them
-	HealthAddr string   // where the probes are served
+	HealthAddr string   // where the probes and metrics are served
 }
 
 // TokenFile is a checked tokenFiles entry: one file the plugin writes.
 type TokenFile struct {
-	Path     string
-	Source   TokenSource
-	template *template.Template
+	Path      string
+	TokenType string
+	Settings  map[string]any // the token type's block, for the startup log
+	Source    TokenSource
+	template  *template.Template
 }
 
 // Load reads the file named by CLOUDAUTH_CONFIG_FILE and the CLOUDAUTH_VAR_*
@@ -147,7 +149,8 @@ func parseConfig(data []byte, vars map[string]string, cloud Cloud) (*Config, err
 			if err != nil {
 				addProblem("%s: %v", tokenTypes[0], err)
 			}
-			tf.Source = ts
+			tf.Source, tf.TokenType = ts, tokenTypes[0]
+			_ = node.Decode(&tf.Settings) // NewTokenSource reports a bad block
 		case !unknownKey:
 			addProblem("no token type; set one of: %s", strings.Join(cloud.TokenTypes(), ", "))
 		}

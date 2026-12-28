@@ -19,6 +19,8 @@ type fakeCloud struct{}
 
 type fakeTokenSource struct{}
 
+func (fakeCloud) Name() string { return "fake" }
+
 func (fakeCloud) TokenTypes() []string { return []string{"accessToken", "rdsAuthToken"} }
 
 func (fakeCloud) NewTokenSource(tokenType string, decode func(any) error) (TokenSource, error) {
@@ -89,6 +91,9 @@ tokenFiles:
 		paths = append(paths, tf.Path)
 		if tf.Source == nil || tf.template == nil {
 			t.Errorf("%s: token source or template not set", tf.Path)
+		}
+		if scope, _ := tf.Settings["scope"].(string); tf.TokenType != "accessToken" || !strings.HasSuffix(scope, "/.default") {
+			t.Errorf("%s: token type %q with settings %v", tf.Path, tf.TokenType, tf.Settings)
 		}
 	}
 	if want := []string{"/var/run/cloud-auth/db.pgpass", "/var/run/cloud-auth/storage.json"}; !slices.Equal(paths, want) {

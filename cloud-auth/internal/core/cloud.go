@@ -10,12 +10,15 @@ import (
 
 // Token is what a cloud returns for one tokenFiles entry.
 type Token struct {
-	Value  string
-	Expiry time.Time
+	Value     string
+	Expiry    time.Time
+	RefreshOn time.Time // when the SDK plans to renew it; zero if it doesn't say
 }
 
 // Cloud is what each image adds: its token types and how to get them.
 type Cloud interface {
+	// Name is the cloud's name in the metrics and logs, such as "azure".
+	Name() string
 	// TokenTypes lists the token types the image accepts, such as "accessToken".
 	TokenTypes() []string
 	// NewTokenSource checks a tokenFiles entry's settings for tokenType and

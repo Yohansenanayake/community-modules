@@ -62,17 +62,26 @@ func tokenFile(t *testing.T, src TokenSource) TokenFile {
 }
 
 type running struct {
+	metrics         *metrics
 	allFilesWritten chan struct{}
 	cancel          context.CancelFunc
 	done            chan error
 }
 
+func newRefresher(log slog.Handler, cfg *Config) *refresher {
+	return &refresher{cfg: cfg, log: slog.New(log), metrics: newMetrics("fake", "1.2.3", cfg.TokenFiles)}
+}
+
 // start runs files in the bubble; stop cancels and returns run's error.
 func start(t *testing.T, files ...TokenFile) *running {
+	return startWithLog(t, slog.DiscardHandler, &Config{TokenFiles: files})
+}
+
+func startWithLog(t *testing.T, log slog.Handler, cfg *Config) *running {
 	ctx, cancel := context.WithCancel(t.Context())
-	r := &running{allFilesWritten: make(chan struct{}), cancel: cancel, done: make(chan error, 1)}
-	cfg := &Config{TokenFiles: files, Vars: map[string]string{}}
-	go func() { r.done <- run(ctx, cfg, slog.New(slog.DiscardHandler), r.allFilesWritten) }()
+	refresher := newRefresher(log, cfg)
+	r := &running{metrics: refresher.metrics, allFilesWritten: make(chan struct{}), cancel: cancel, done: make(chan error, 1)}
+	go func() { r.done <- refresher.run(ctx, r.allFilesWritten) }()
 	synctest.Wait()
 	return r
 }
@@ -194,8 +203,7 @@ func TestStopDuringTheFirstWrite(t *testing.T) {
 		cancel()
 		return tokenFor(time.Hour)(1)
 	}))
-	cfg := &Config{TokenFiles: []TokenFile{tf}}
-	if err := run(ctx, cfg, slog.New(slog.DiscardHandler), make(chan struct{})); err != nil {
+	if err := newRefresher(slog.DiscardHandler, &Config{TokenFiles: []TokenFile{tf}}).run(ctx, make(chan struct{})); err != nil {
 		t.Errorf("got %v, want nil", err)
 	}
 	if got := readFile(t, tf.Path); got != "token-1" {
@@ -213,7 +221,7 @@ func TestStartupWaitsForEveryFile(t *testing.T) {
 			return tokenFor(time.Hour)(n)
 		}})
 		r := start(t, ok, failing)
-		h := probes(r.allFilesWritten)
+		h := httpHandler(r.allFilesWritten, r.metrics)
 
 		if code := get(h, "/startupz"); code != http.StatusServiceUnavailable {
 			t.Errorf("/startupz with a file unwritten: %d, want 503", code)
@@ -316,7 +324,7 @@ func TestRefreshRejectsUnusableTokens(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tf := tokenFile(t, &scriptedSource{result: func(int) (Token, error) { return tok, nil }})
-			if _, err := refresh(t.Context(), tf, nil, Token{}); err == nil {
+			if _, err := newRefresher(slog.DiscardHandler, &Config{TokenFiles: []TokenFile{tf}}).refresh(t.Context(), tf, Token{}); err == nil {
 				t.Fatal("want an error")
 			}
 			if _, err := os.Stat(tf.Path); !errors.Is(err, os.ErrNotExist) {
