@@ -165,6 +165,7 @@ kube-prometheus-stack:
       - kube_pod_info
       - kube_pod_init_container_resource_limits
       - kube_pod_init_container_resource_requests
+      - kube_pod_init_container_status_restarts_total
       - kube_pod_labels
       - kube_pod_start_time
       - kube_pod_status_phase
