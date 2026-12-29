@@ -54,8 +54,12 @@ jobs:
           fi
 
           for module in $RELEASE_MODULES; do
-            if [[ ! "$module" =~ ^[a-z0-9-]+$ ]] || [ ! -f "${module}/VERSION" ] || [ ! -f "${module}/helm/Chart.yaml" ]; then
-              echo "::error::'${module}' is not a module with a VERSION file and a Helm chart"
+            if [[ ! "$module" =~ ^[a-z0-9-]+$ ]] || [ ! -f "${module}/VERSION" ]; then
+              echo "::error::'${module}' is not a module with a VERSION file"
+              exit 1
+            fi
+            if [ ! -f "${module}/helm/Chart.yaml" ] && ! yq -e '.images | length > 0' "${module}/module.yaml" >/dev/null 2>&1; then
+              echo "::error::'${module}' has no Helm chart and no images to release"
               exit 1
             fi
           done
@@ -249,8 +253,8 @@ jobs:
             module="${module_dir%/}"
             chart_dir="${module}/helm"
 
-            # Skip directories without a helm chart
-            if [ ! -f "${chart_dir}/Chart.yaml" ]; then
+            # Skip directories with neither a helm chart nor images
+            if [ ! -f "${chart_dir}/Chart.yaml" ] && ! yq -e '.images | length > 0' "${module}/module.yaml" >/dev/null 2>&1; then
               continue
             fi
 
@@ -329,7 +333,7 @@ jobs:
             fi
 
             # ── Package and publish the Helm chart ──
-            if [ "$DEV_PUBLISH" = "true" ] || [ "$SHOULD_RELEASE" = "true" ]; then
+            if [ -f "${chart_dir}/Chart.yaml" ]; then
               chart_name=$(yq '.name' "${chart_dir}/Chart.yaml")
 
               # Add dependency repos and build (once per module)

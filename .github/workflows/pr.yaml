@@ -16,7 +16,7 @@ on:
       - "**/*.go"
       - "**/go.mod"
       - "**/go.sum"
-      - "**/Dockerfile"
+      - "**/Dockerfile*"
       - "**/Makefile"
       - "**/VERSION"
 

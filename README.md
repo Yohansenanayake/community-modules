@@ -16,9 +16,9 @@ Some modules bundle upstream Helm charts, listed under a **Dependencies** sectio
 
 ## Releases
 
-Each module publishes its container image(s) to `ghcr.io/openchoreo/<image-name>` and its Helm chart to `oci://ghcr.io/openchoreo/helm-charts`. Releases are **author-driven**: PRs may merge without any version bump, and authors choose when to cut a release by bumping the module's `VERSION` file.
+Each module publishes its container image(s) to `ghcr.io/openchoreo/<image-name>` and its Helm chart, if it has one, to `oci://ghcr.io/openchoreo/helm-charts`. Releases are **author-driven**: PRs may merge without any version bump, and authors choose when to cut a release by bumping the module's `VERSION` file.
 
-Each module with a Helm chart has a `VERSION` file at `<module>/VERSION`. Bumping it on `main` is what triggers the next release. The chart's `helm/Chart.yaml` always carries development placeholders (`version: 0.0.0-latest-dev`, `appVersion: "latest-dev"`) and should not be hand-edited — CI rewrites both at package time using the `VERSION` value.
+Each module with a Helm chart or container images has a `VERSION` file at `<module>/VERSION`. Bumping it on `main` is what triggers the next release. The chart's `helm/Chart.yaml` always carries development placeholders (`version: 0.0.0-latest-dev`, `appVersion: "latest-dev"`) and should not be hand-edited — CI rewrites both at package time using the `VERSION` value.
 
 To cut a release, edit `<module>/VERSION` to the new semver value (e.g. `0.2.1`) and merge the PR to `main`. On merge, CI publishes that single value as both the image tag and the chart `version`/`appVersion`:
 
