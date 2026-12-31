@@ -1,12 +1,14 @@
 # Cloud Auth
 
-Cloud Auth is a sidecar that keeps short-lived cloud tokens in **token files** for the app in its pod. It gets each token with the pod's workload identity, writes it to a token file in the format you choose, and replaces the file when the token is renewed. You don't store a cloud credential in the cluster.
+Cloud Auth is a sidecar that gets short-lived cloud tokens and writes them to files for your app to read. These files are called **token files**.
 
-Use it for apps that can load a credential from a file but can't get cloud tokens themselves.
+It gets the tokens with the pod's workload identity, so you don't store a cloud credential in the cluster. You choose the format of each token file, and Cloud Auth updates the file whenever its token is renewed.
 
-> **Status:** in development, not released.
+Use it for apps that can read a credential from a file but can't get cloud tokens themselves.
 
-To add the sidecar to a pod, follow the guide for your cloud:
+## Get started
+
+To add Cloud Auth to a pod, follow the guide for your cloud:
 
 | Cloud | Image | Guide |
 |---|---|---|
@@ -14,23 +16,25 @@ To add the sidecar to a pod, follow the guide for your cloud:
 
 AWS and GCP are planned.
 
-## Use case: passwordless OpenRiti deployments
+### Passwordless OpenRiti deployments
 
-OpenRiti's observer, RCA agent, FinOps agent and Backstage can use Cloud Auth to log in to a managed PostgreSQL server with tokens instead of passwords. Each has a Helm values overlay that adds the sidecar. To set it up, follow the guide for your cloud:
+OpenRiti's observer, RCA agent, FinOps agent and Backstage can use Cloud Auth to log in to a managed PostgreSQL server with tokens instead of passwords. Each cloud's guide has a section for this, with ready-made Helm values for each component:
 
 - [OpenRiti on Azure](azure/README.md#passwordless-openriti-components)
 
 ## How it works
 
-- **It starts before the app.** It's a native sidecar (an init container with `restartPolicy: Always`), which needs Kubernetes 1.29 or later. With the startup probe from the guides, the app's container starts once every token file is written.
-- **It keeps the token files current.** Every minute it asks the cloud's SDK for each token, and rewrites the token file when the SDK has renewed it. Each file is replaced in one step, so a reader never sees half a file.
-- **If a renewal fails,** the last good file stays, and the sidecar keeps trying.
-- **It uses the pod's identity.** All tokens in a pod are for the cloud identity of the pod's service account.
-- **It runs as the app's user.** Only the user that writes a token file can read it (mode `0600`). Set `runAsUser` on the pod, and the sidecar and the app both get it. If only the app's container or image sets the user, give the sidecar the same `runAsUser`.
+Cloud Auth is a native sidecar, which means an init container with `restartPolicy: Always`. It needs Kubernetes 1.29 or later. With the startup probe from the guides, your app starts only after every token file is written.
+
+Every minute, Cloud Auth asks the cloud's SDK for each token. When the SDK has renewed a token, Cloud Auth replaces the token file in one step, so your app never reads a half-written file. If a renewal fails, the last good file stays in place and Cloud Auth keeps trying.
+
+All tokens in a pod are for the same cloud identity, the one linked to the pod's service account.
+
+Only the user that writes a token file can read it (mode `0600`), so the sidecar must run as the same user as your app. The simplest way is to set `runAsUser` on the pod. If only the app's container or image sets the user, set the same `runAsUser` on the sidecar.
 
 ## What your app must do
 
-Read the token file each time it needs a token. The sidecar only writes the file: it doesn't notify or restart the app, and a token that the app read once at startup expires.
+Your app must read the token file each time it needs a token. Cloud Auth only writes the file and doesn't notify or restart the app, so a token that the app reads once at startup will expire.
 
 ## Configuration
 
@@ -58,10 +62,16 @@ The sidecar reads the config once, when it starts. If something is wrong, it exi
 
 ### Templates
 
-Templates are Go [`text/template`](https://pkg.go.dev/text/template)s. They can't read environment variables or files.
+Templates are Go [`text/template`](https://pkg.go.dev/text/template)s. A template can use `.Token`, `.Expiry` (RFC 3339, UTC) and `.Vars.NAME`, which is the value of the environment variable `CLOUDAUTH_VAR_NAME`. It can't read other environment variables or files.
 
-- **Data:** `.Token`, `.Expiry` (RFC 3339, UTC) and `.Vars.NAME`.
-- **Functions:** Go's own, plus `json`, `b64enc`, `default` (`{{.Vars.PORT | default "5432"}}`) and `pgpass`, which escapes `\` and `:` for a PostgreSQL password file.
+Besides Go's built-in functions, you can use these:
+
+| Function | What it does | Example |
+|---|---|---|
+| `json` | Writes the value as JSON, with quotes and escaping | `{{.Token \| json}}` |
+| `b64enc` | Encodes the value in base64 | `{{.Token \| b64enc}}` |
+| `pgpass` | Escapes `\` and `:` for a PostgreSQL password file | `{{.Token \| pgpass}}` |
+| `default` | Replaces an empty value. The variable must still be set. | `{{.Vars.PORT \| default "5432"}}` |
 
 ### Environment variables
 

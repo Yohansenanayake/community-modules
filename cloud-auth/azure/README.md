@@ -27,14 +27,14 @@ The first command prints the identity's `clientId` and `principalId`. The steps 
 
 This example writes a token for Azure Storage to `/var/run/cloud-auth/token`.
 
-1. **Give the identity access** to what the app uses:
+1. Give the identity access to what the app uses:
 
    ```bash
    az role assignment create --assignee-object-id <principal ID> --assignee-principal-type ServicePrincipal \
      --role "Storage Blob Data Reader" --scope <storage account's resource ID>
    ```
 
-2. **Add the sidecar to the pod.** It needs the pod label, the service account's client ID, the config file, and a memory volume that it shares with the app:
+2. Add the sidecar to the pod. The pod needs the label `azure.workload.identity/use: "true"`, so that Azure's workload identity webhook sets up the identity in the pod. The service account needs the identity's client ID. The sidecar needs a config file, and a memory volume that it shares with the app:
 
    ```yaml
    apiVersion: v1
@@ -108,7 +108,7 @@ This example writes a token for Azure Storage to `/var/run/cloud-auth/token`.
            - { name: cloud-auth-config, configMap: { name: my-app-cloud-auth } }
    ```
 
-3. **Check it.** The sidecar's log shows `token file written`:
+3. Check that the sidecar's log shows `token file written`:
 
    ```bash
    kubectl logs <pod> --container cloud-auth --namespace <namespace>
@@ -149,13 +149,13 @@ These OpenRiti components can log in to Azure Database for PostgreSQL with a tok
 You also need:
 
 - An Azure Database for PostgreSQL flexible server with Microsoft Entra authentication turned on.
-- OpenRiti charts whose components have the `extraFiles`, `initContainers`, `extraVolumes`, `extraVolumeMounts` and `podLabels` settings, and where Backstage's `postgres-password` is optional. No released chart has all of them yet. **An observability plane chart without them ignores the overlay and starts the app without the sidecar.**
+- OpenRiti 1.4.0 or later. Older charts don't have the settings that the overlays use.
 
 The steps below are for one component. Repeat them for each.
 
-1. **[Create an identity](#create-an-identity)** for the component's service account in the table above.
+1. [Create an identity](#create-an-identity) for the component's service account in the table above.
 
-2. **Map the identity to a PostgreSQL role.** Connect to the `postgres` database as the server's Entra administrator. Use the identity's principal ID, not its client ID.
+2. Map the identity to a PostgreSQL role, using the identity's principal ID. Connect to the `postgres` database as the server's Entra administrator, and run one of these:
 
    ```sql
    -- An existing role, which keeps its tables and grants.
@@ -165,7 +165,9 @@ The steps below are for one component. Repeat them for each.
    SELECT * FROM pgaadauth_create_principal_with_oid('<role>', '<principal ID>', 'service', false, false);
    ```
 
-3. **Take the password out of the component's Secret.** A configured password wins over the file, so leave `PGPASSWORD` unset too.
+   Backstage creates a database for each of its plugins, so its role also needs `CREATEDB`.
+
+3. Remove the password from the component's Secret, and leave `PGPASSWORD` unset. The component ignores the token file if it finds a password.
 
    | Component | In the Secret |
    |---|---|
@@ -173,7 +175,9 @@ The steps below are for one component. Repeat them for each.
    | RCA and FinOps agents | `SQL_BACKEND_URI`: `postgresql+asyncpg://<role>@<server>:5432/<database>?ssl=require` |
    | Backstage | `postgres-host`, `postgres-port`, `postgres-user` and `postgres-db`, without `postgres-password` |
 
-4. **Turn on PostgreSQL and add the identity's client ID** in your values.
+4. Turn on PostgreSQL and add the identity's client ID in your values.
+
+   If the component uses SQLite now, back up any alerts or reports you want to keep. The upgrade **deletes the SQLite volume**, and the component starts with an empty PostgreSQL database.
 
    Observer:
 
@@ -218,7 +222,7 @@ The steps below are for one component. Repeat them for each.
          azure.workload.identity/client-id: <client ID>
    ```
 
-5. **Upgrade the chart** with the overlay before your own values:
+5. Upgrade the chart, with the overlay before your own values:
 
    ```bash
    helm upgrade <release> <chart> --namespace <namespace> \
@@ -227,7 +231,7 @@ The steps below are for one component. Repeat them for each.
 
    Helm replaces lists instead of merging them. If your values already set `initContainers`, `extraVolumes`, `extraVolumeMounts`, or `extraEnvs` (`extraEnv` for Backstage), copy the overlay's entries into your lists.
 
-6. **Check it.** The sidecar's log shows `token file written`:
+6. Check that the sidecar's log shows `token file written`:
 
    ```bash
    kubectl logs <pod> --container cloud-auth --namespace <namespace>
@@ -237,10 +241,10 @@ The steps below are for one component. Repeat them for each.
 
 Good to know:
 
-- **New connections use the current token.** The components read the file again for each one. Open connections aren't affected when a token expires.
-- **The overlays send the token to any server** the component connects to without a password (`*:*:*:*`). To allow only yours, write its host in the first field of the overlay's `template`.
-- **Some components need the identity themselves,** such as an agent that signs in to Azure OpenAI. For one that doesn't, such as Backstage, set `podAnnotations: { azure.workload.identity/skip-containers: backstage }`.
-- **To cut a component off,** set its PostgreSQL role to `NOLOGIN` and end its open connections.
+- The components read the token file again for every new connection. Open connections keep working when a token expires.
+- The overlays let a component send the token to any server it connects to without a password (`*:*:*:*`). To allow only your server, write its host in the first field of the overlay's `template`.
+- Some components need the pod's identity themselves, such as an agent that signs in to Azure OpenAI. For one that doesn't, such as Backstage, set `podAnnotations: { azure.workload.identity/skip-containers: backstage }`.
+- To cut a component off from the database, set its PostgreSQL role to `NOLOGIN` and end its open connections.
 
 ## Alerts
 
@@ -273,9 +277,11 @@ spec:
             summary: "{{ $labels.pod }} can't get its first token, so its app doesn't start."
 ```
 
-- **`CloudAuthTokenNotRenewed` is the only early warning.** When an early renewal fails, Azure's SDK returns the old token without an error, so the logs and failure counters stay quiet until the token's last 5 minutes.
-- **The 6 hours fit managed identities,** whose tokens last 24 hours and are renewed after about 12. An app registration's tokens last about an hour, so there use a few minutes instead.
-- **`CloudAuthRestarting`** needs `kube_pod_init_container_status_restarts_total` from kube-state-metrics. With OpenRiti's `observability-metrics-prometheus` module, add it to the `metricAllowlist`.
+`CloudAuthTokenNotRenewed` warns you while the token still works. The logs and failure metrics can't, because Azure's SDK doesn't report a failed renewal until the token's last 5 minutes.
+
+It fires when a token has less than 6 hours left. That fits managed identities, whose tokens last 24 hours and are renewed after about 12. An app registration's tokens last only about an hour, so lower the limit to a few minutes there.
+
+`CloudAuthRestarting` needs the metric `kube_pod_init_container_status_restarts_total` from kube-state-metrics. If you use OpenRiti's `observability-metrics-prometheus` module, add the metric to its `metricAllowlist`.
 
 ## Troubleshooting
 
@@ -291,15 +297,13 @@ A pod that can't get its first token stays in `Init`, and the sidecar restarts. 
 | `AADSTS700016` | The client ID doesn't exist in the tenant |
 | `refresh failed` without an `errorCode` | The pod can't reach Entra. Check DNS, the firewall and any NetworkPolicy for HTTPS to `login.microsoftonline.com` |
 
-If `CloudAuthTokenNotRenewed` fires but the log shows no error, restart the deployment. The new pod's sidecar logs the real error, and the old pod keeps running until the new one is ready.
+When `CloudAuthTokenNotRenewed` fires, the sidecar's log usually shows no error yet, because the old token is still valid. To see why renewals fail, restart the deployment. The new pod has no token to fall back on, so its sidecar logs the error. With the default rolling update, the old pod keeps running until the new one is ready.
 
 ### When Entra refuses tokens
 
 This happens when a federated credential is deleted or wrong, or during an Entra outage.
 
-- **Running pods keep their token** until it expires.
-- **New pods don't start,** for example after a node upgrade, an eviction or a scale-up. A rollout is safe, because Kubernetes keeps the old pod.
-- **To survive node upgrades during an outage,** run two replicas with a PodDisruptionBudget of `maxUnavailable: 1`. The upgrade then waits instead of evicting the last working pod.
+Running pods keep working until their token expires. New pods don't start, for example after a node upgrade, an eviction or a scale-up. A rolling update is safe, because Kubernetes keeps the old pod until the new one is ready.
 
 ### Cutting off a workload
 
