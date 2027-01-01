@@ -239,7 +239,13 @@ The steps below are for one component. Repeat them for each.
    kubectl logs <pod> --container cloud-auth --namespace <namespace>
    ```
 
-   If the component logs `password authentication failed`, the role isn't mapped to this identity, a password is still configured, or the token has expired.
+   If the component can't log in, the error in its log shows why:
+
+   | Error | Likely cause |
+   |---|---|
+   | `password authentication failed` | The role isn't mapped to this identity |
+   | `The access token has invalid format` | The role is mapped, but the component still sends a password |
+   | `The access token has expired` | The sidecar can't renew the token. See [Troubleshooting](#troubleshooting). |
 
 Good to know:
 
