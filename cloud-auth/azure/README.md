@@ -313,6 +313,8 @@ This happens when a federated credential is deleted or wrong, or during an Entra
 
 Running pods keep working until their token expires. New pods don't start, for example after a node upgrade, an eviction or a scale-up. A rolling update is safe, because Kubernetes keeps the old pod until the new one is ready.
 
+Once the cause is fixed, running and new pods recover by themselves.
+
 ### Cutting off a workload
 
 Entra can't revoke a token it has issued. Deleting the federated credential only stops new ones, so also remove the identity's access on the resource itself.
