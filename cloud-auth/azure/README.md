@@ -165,6 +165,8 @@ The steps below are for one component. Repeat them for each.
    SELECT * FROM pgaadauth_create_principal_with_oid('<role>', '<principal ID>', 'service', false, false);
    ```
 
+   Azure refuses an existing role's password while the role is mapped to an managed identity. If a component still logs in with that password, map the role only when you switch the component to tokens. To use the password again, remove the mapping with `SECURITY LABEL FOR "pgaadauth" ON ROLE "<role>" IS NULL`.
+
    Backstage creates a database for each of its plugins, so its role also needs `CREATEDB`.
 
 3. Remove the password from the component's Secret, and leave `PGPASSWORD` unset. The component ignores the token file if it finds a password.
